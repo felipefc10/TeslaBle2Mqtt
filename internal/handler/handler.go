@@ -166,6 +166,7 @@ var uptime_start *time.Time
 func getState(ctx context.Context, vin string, http_client *http.Client, device_type discovery.DeviceType, pub *discovery.DevicePublishBindings) (map[string]string, error) {
 	state := make(map[string]any)
 	topicState := make(map[string]string)
+	isAsleep := false
 	if device_type == discovery.HandlerDeviceType {
 		if uptime_start == nil {
 			t0 := time.Now()
@@ -210,6 +211,7 @@ func getState(ctx context.Context, vin string, http_client *http.Client, device_
 				}
 			} else {
 				log.Debug("Vehicle not awake", "vin", vin)
+				isAsleep = true
 			}
 		} else {
 			log.Debug("Vehicle not in range", "vin", vin)
@@ -219,6 +221,9 @@ func getState(ctx context.Context, vin string, http_client *http.Client, device_
 		return nil, fmt.Errorf("invalid device type")
 	}
 	for topic, access_path := range *pub {
+		if isAsleep && strings.HasPrefix(access_path, "vehicle_data.") {
+			continue
+		}
 		value := "None"
 
 		access_path_parts := strings.Split(access_path, ".")
