@@ -273,6 +273,7 @@ type publishStatePersistent struct {
 	online_hysteresis    int
 	fast_poll_start_time time.Time
 	fast_poll_interval   time.Duration
+	last_known_good_state map[ha_discovery.Topic]string
 }
 
 func publishState(ctx context.Context, vin string, http_client *http.Client, mqtt_client mqtt.Client, disc *discovery.DiscoveryHandler, old_state map[ha_discovery.Topic]string, p *publishStatePersistent, start_fast_poll bool) (time.Duration, error) {
@@ -322,7 +323,18 @@ func publishState(ctx context.Context, vin string, http_client *http.Client, mqt
 	if err == nil && !skip_publish {
 		for topic, access_path := range disc.PublishBindings {
 			// If new state is different from old state, publish
-			if new_state, ok := state[topic]; ok {
+			new_state, in_new_state := state[topic]
+			has_cached_state := false
+
+			if !in_new_state {
+				var cached_state string
+				cached_state, has_cached_state = p.last_known_good_state[topic]
+				if has_cached_state {
+					new_state = cached_state
+				}
+			}
+
+			if in_new_state || has_cached_state {
 				if new_state != old_state[topic] {
 					start_fast_poll = start_fast_poll || isFastPollEvent(access_path, new_state)
 
@@ -341,6 +353,10 @@ func publishState(ctx context.Context, vin string, http_client *http.Client, mqt
 					}
 					old_state[topic] = new_state
 				}
+			}
+
+			if in_new_state && new_state != "None" {
+				p.last_known_good_state[topic] = new_state
 			}
 		}
 		if pi, ok := state["poll_interval"]; ok {
@@ -456,7 +472,9 @@ func Run(ctx context.Context, wg *sync.WaitGroup, disc *discovery.DiscoveryHandl
 	// Publish loop
 	go func() {
 		old_state := make(map[ha_discovery.Topic]string)
-		persistent := publishStatePersistent{}
+		persistent := publishStatePersistent{
+			last_known_good_state: make(map[ha_discovery.Topic]string),
+		}
 		start_fast_poll := false
 	start_publish:
 		for {
